@@ -1,0 +1,45 @@
+# Udgiver pakken på nuget.org, når der sendes et versionsmærke som v1.0.0.
+# Der bruges ingen nøgle: nuget.org stoler på netop denne fil i netop dette
+# arkiv (trusted publishing) og giver en midlertidig nøgle, der kun virker
+# én gang. Prøverne skal bestå, og mærket skal passe med versionen i
+# Cvrkode.csproj, før noget sendes op.
+name: Udgiv på NuGet
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  udgiv:
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Mærket skal passe med versionen
+        run: |
+          version=$(grep -oP '(?<=<Version>)[^<]+' src/Cvrkode/Cvrkode.csproj)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Mærket $GITHUB_REF_NAME passer ikke med version $version"; exit 1; }
+      - name: Prøver mod den falske cvrkode
+        run: |
+          python3 proeve/server.py 8090 &
+          sleep 1
+          dotnet run --project tests/Proever
+      - name: Byg pakken
+        run: dotnet pack src/Cvrkode/Cvrkode.csproj -c Release -o pakke
+      - name: Hent midlertidig nøgle fra nuget.org
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: cvrkode
+      - name: Udgiv
+        run: dotnet nuget push "pakke/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json
